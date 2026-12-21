@@ -23,7 +23,7 @@ const on = new Set(Object.keys(G));
 // ---- map ----
 const map = L.map('map', {crs: L.CRS.Simple, zoomControl: false, attributionControl: false, zoomSnap: .25, zoomDelta: .5, wheelPxPerZoomLevel: 90, maxBoundsViscosity: .8, fadeAnimation: !calm, zoomAnimation: !calm});
 L.control.zoom({position: 'bottomleft'}).addTo(map);
-let cur = null, layer = null, pins = {}, sel = null, moved = {};
+let cur = null, layer = null, pins = {}, extra = [], sel = null, moved = {};
 const at = (m, pin) => map.unproject([pin[0] / 100 * D.maps[m].w, pin[1] / 100 * D.maps[m].h], D.maps[m].zoom);
 
 function pad() {                                   // part of the screen the panel covers
@@ -32,29 +32,45 @@ function pad() {                                   // part of the screen the pan
 }
 function fit(m, animate) {
   // region maps have a wide empty sea around them, so frame the pins; city maps show whole
-  const M = D.maps[m], on = D.places.filter(p => p.pin && p.map === m), [r, btm] = pad(), top = narrow() ? 125 : 0;
-  const b = !M.parent && on.length > 2 ? L.latLngBounds(on.map(p => at(m, p.pin))).pad(.07) : L.latLngBounds(map.unproject([0, M.h], M.zoom), map.unproject([M.w, 0], M.zoom));
-  map.fitBounds(b, {paddingTopLeft: [M.parent && !narrow() ? 330 : 0, top], paddingBottomRight: [r, btm], animate});
+  const M = D.maps[m], on = D.places.filter(p => p.pin && p.map === m), [r, btm] = pad(), top = narrow() ? 125 : 0, city = M.kind === 'city';
+  if (!city && !M.frame) {                         // drawn with sea to spare: fill the screen a little past the edges
+    const s = map.getSize(), fx = (s.x - r) / M.w, fy = (s.y - btm - top) / M.h, more = M.kind === 'world' ? (narrow() ? 1 : 1.14) : narrow() ? 2 : 1.02;
+    const z = M.zoom + Math.log2(Math.min(Math.max(fx, fy), Math.min(fx, fy) * more));
+    return map.setView(map.unproject(map.project(at(m, [50, 50]), z).add([r / 2, (btm - top) / 2]), z), z, {animate});
+  }
+  const b = !city && on.length > 2 ? L.latLngBounds(on.map(p => at(m, p.pin))).pad(.07) : L.latLngBounds(map.unproject([0, M.h], M.zoom), map.unproject([M.w, 0], M.zoom));
+  map.fitBounds(b, {paddingTopLeft: [city && !narrow() ? 330 : 0, top], paddingBottomRight: [r, btm], animate});
 }
-function far() { const M = D.maps[cur]; $('#map').classList.toggle('far', M.w * 2 ** (map.getZoom() - M.zoom) < (M.parent ? 760 : 2600)); }
+function far() { const M = D.maps[cur], w = M.w * 2 ** (map.getZoom() - M.zoom), el = $('#map'); el.classList.toggle('far', w < (M.frame ? 2600 : 760)); el.style.setProperty('--mw', w + 'px'); }
 function show(m) {
   if (cur === m) return;
   const M = D.maps[m], b = L.latLngBounds(map.unproject([0, M.h], M.zoom), map.unproject([M.w, 0], M.zoom));
   if (layer) map.removeLayer(layer);
-  Object.values(pins).forEach(p => p.remove()); pins = {};
+  Object.values(pins).forEach(p => p.remove()); pins = {}; extra.forEach(x => x.remove()); extra = [];
   cur = m;
-  map.setMinZoom(-9); map.setMaxZoom(M.zoom + (M.parent ? 2 : .5)); map.setMaxBounds(null);
+  map.setMinZoom(-9); map.setMaxZoom(M.zoom + (M.kind === 'city' ? 2 : M.names ? 1 : .5)); map.setMaxBounds(null);
   layer = L.tileLayer(M.tiles + '/{z}/{x}/{y}.webp', {tileSize: 256, noWrap: true, bounds: b, minNativeZoom: 0, maxNativeZoom: M.zoom, minZoom: -9, maxZoom: 20}).addTo(map);
   fit(m, false);
   far();
   map.setMinZoom(Math.min(map.getZoom(), map.getBoundsZoom(b)) - .5);
   map.setMaxBounds(b.pad(1));          // roomy, so a place can be centred beside the panel
-  D.places.filter(p => p.pin && p.map === m).forEach(addPin);
-  $('#mapname').textContent = M.name; $('#mapname').onclick = () => { const id = M.parent || m; location.hash === '#' + id ? open(id, {stay: 1}) : (location.hash = id); }; $('#mapnote').textContent = M.note;
+  $('#map').classList.toggle('world', M.kind === 'world');
+  M.text.forEach(t => extra.push(L.marker(at(m, t.at), {interactive: false, keyboard: false, icon: L.divIcon({className: 'word ' + (t.k || ''), iconSize: [0, 0], html: `<span>${esc(t.t)}</span>`})}).addTo(map)));
+  D.places.filter(p => p.pin && p.map === m).forEach(M.kind === 'world' ? addLand : addPin);
+  $('#mapname').textContent = M.name; $('#mapname').disabled = !P[M.parent]; $('#mapname').onclick = () => { const id = M.parent; location.hash === '#' + id ? open(id, {stay: 1}) : (location.hash = id); }; $('#mapnote').textContent = M.note;
   const up = M.parent && P[M.parent];
   $('#back').hidden = !up;
-  if (up) { $('#back').textContent = '‹ ' + D.maps[up.map].name; $('#back').onclick = () => swap(up.map, () => open(up.id)); }
+  if (up) { $('#back').textContent = '‹ ' + D.maps[up.map].name; $('#back').onclick = () => M.kind === 'region' ? go('map/' + up.map) : swap(up.map, () => open(up.id)); }
   filters(); mark();
+}
+const go = h => location.hash === '#' + h ? route() : (location.hash = h);
+// a continent on the world map: its name and its land both open its own map
+function addLand(p) {
+  const M = D.maps[p.map], b = D.maps[p.city].land, to = () => { if (!EDIT) go('map/' + p.city); };
+  const mk = L.marker(at(p.map, p.pin), {keyboard: false, icon: L.divIcon({className: 'word land', iconSize: [0, 0], html: `<button>${esc(p.name)}</button>`})}).on('click', to).addTo(map);
+  pins[p.id] = mk; if (!b) return;
+  const hot = v => mk.getElement()?.classList.toggle('hot', v);
+  extra.push(L.rectangle([at(p.map, [b[0], b[1]]), at(p.map, [b[2], b[3]])], {stroke: false, fillOpacity: 0}).on('click', to).on('mouseover', () => hot(true)).on('mouseout', () => hot(false)).addTo(map));
 }
 function swap(m, then) {
   if (cur === m) return then && then();
@@ -63,12 +79,12 @@ function swap(m, then) {
   setTimeout(() => { show(m); then && then(); $('#fade').classList.remove('on'); }, 230);
 }
 function addPin(p) {
-  const k = kindOf(p), M = D.maps[p.map], big = !!p.city || p.type === 'City', quiet = /nation|mountain|swamp|lake|pond|forest|wilderness/i.test(p.type), up = M.parent || quiet, s = big ? 34 : quiet ? 24 : 28;
+  const k = kindOf(p), M = D.maps[p.map], big = !!p.city || /city\b/i.test(p.type), quiet = /nation|mountain|swamp|lake|pond|forest|wilderness/i.test(p.type), up = M.kind === 'city' || quiet && !M.names, s = big ? 34 : quiet ? 24 : 28;
   // where the map prints a name on the very spot, lift the pin above the lettering
   const icon = L.divIcon({className: `pin ${big ? 'big' : ''} ${quiet ? 'quiet' : ''} ${up ? 'up' : ''}`, iconSize: [s, s], iconAnchor: [s / 2, up ? s + 7 : s / 2],
-    html: `<button aria-label="${esc(p.name)}, ${esc(p.type)}">${svg(k)}</button>`});
+    html: `<button aria-label="${esc(p.name)}, ${esc(p.type)}">${svg(k)}</button>${M.names ? `<span class="nm">${esc(p.name)}</span>` : ''}`});
   const mk = L.marker(at(p.map, p.pin), {icon, keyboard: false, draggable: EDIT, riseOnHover: true});
-  mk.bindTooltip(esc(p.name), {direction: 'top', offset: [0, up ? -s - 6 : -s / 2 - 2], className: 'tip', opacity: 1});
+  if (!M.names) mk.bindTooltip(esc(p.name), {direction: 'top', offset: [0, up ? -s - 6 : -s / 2 - 2], className: 'tip', opacity: 1});
   mk.on('click', () => location.hash === '#' + p.id ? open(p.id) : (location.hash = p.id));
   if (EDIT) mk.on('dragend', () => setPin(p, mk.getLatLng()));
   pins[p.id] = mk; if (on.has(k)) mk.addTo(map);
@@ -76,7 +92,7 @@ function addPin(p) {
 function mark() { Object.entries(pins).forEach(([id, m]) => m.getElement()?.classList.toggle('sel', id === sel)); }
 function filters() {
   const used = Object.keys(G).filter(k => D.places.some(p => p.pin && p.map === cur && kindOf(p) === k));
-  $('#filters').innerHTML = used.length < 2 ? '' : used.map(k => `<button data-k="${k}" aria-pressed="${on.has(k)}">${svg(k)}${esc(G[k][0])}</button>`).join('');
+  $('#filters').innerHTML = used.length < 2 || D.maps[cur].kind === 'world' ? '' : used.map(k => `<button data-k="${k}" aria-pressed="${on.has(k)}">${svg(k)}${esc(G[k][0])}</button>`).join('');
 }
 $('#filters').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -91,7 +107,7 @@ const block = s => (s.h ? `<h3>${esc(s.h)}</h3>` : '') + s.html.replace(/<table>
 function open(id, opt = {}) {
   const p = P[id]; if (!p) return close();
   sel = id;
-  const a = anchor(p), k = kids[id] || [], by = x => p.secs.filter(s => s.kind === x);
+  const land = q => D.maps[q?.city]?.kind === 'region', a = anchor(p), k = kids[id] || [], by = x => p.secs.filter(s => s.kind === x);
   const placesHtml = by('places').map(block).join('');
   const extra = k.filter(c => !placesHtml.includes(`#${c.id}"`)).sort((x, y) => x.name.localeCompare(y.name));
   const tabs = [
@@ -104,18 +120,18 @@ function open(id, opt = {}) {
   el.innerHTML = `<button class="x" aria-label="Close">×</button>
     ${p.pics[0] ? `<img class="hero" src="${p.pics[0]}" alt="${esc(p.name)}">` : ''}
     <div class="in">${crumbs ? `<p class="crumb">${crumbs}</p>` : ''}<h2 tabindex="-1">${esc(p.name)}</h2><p class="kind">${esc(p.type)}</p>
-    ${p.pin || p.id === D.start ? '' : `<p class="unk">${a ? `Exact spot not on the map. Shown at ${esc(a.name)}.` : 'Not placed on the map yet.'}</p>`}
-    <div class="go">${p.city ? `<button class="main" id="city"></button>` : ''}<a href="${esc(p.url)}" target="_blank" rel="noopener">Full note</a></div>
+    ${p.pin ? '' : `<p class="unk">${a && !land(a) ? `Exact spot not on the map. Shown at ${esc(a.name)}.` : 'Not placed on the map yet.'}${p.where ? ' ' + esc(p.where) + '.' : ''}</p>`}
+    <div class="go">${p.city ? `<button class="main" id="city"></button>` : ''}${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">Full note</a>` : ''}</div>
     ${tabs.length > 1 ? `<div class="tabs" role="tablist">${tabs.map((t, i) => `<button role="tab" aria-selected="${!i}">${t[0]}</button>`).join('')}</div>` : ''}
     <div class="txt">${tabs.length ? tabs[0][1] : ''}</div>
     ${p.pics.length > 1 ? `<div class="pics">${p.pics.slice(1).map(s => `<img loading="lazy" src="${s}" alt="">`).join('')}</div>` : ''}</div>`;
   el.hidden = false; el.scrollTop = 0; document.body.classList.add('open');
-  el.querySelector('.x').onclick = () => { history.pushState('', '', location.pathname + location.search); close(); };
+  el.querySelector('.x').onclick = () => { leave(); };
   const h = el.querySelector('.hero'); if (h) h.onclick = () => h.classList.toggle('full');
   const c = el.querySelector('#city');
   if (c) {
-    const say = () => c.textContent = cur === p.city ? `Show on ${D.maps[p.map]?.name || 'map'}` : 'Open city map';
-    c.onclick = () => cur === p.city && p.map ? swap(p.map, () => { mark(); centre(p); say(); }) : swap(p.city, say);
+    const say = () => c.textContent = cur === p.city ? `Show on ${(D.maps[p.map]?.name || 'map').replace('The W', 'the w')}` : land(p) ? 'Open map' : 'Open city map';
+    c.onclick = () => cur === p.city && p.map ? swap(p.map, () => { mark(); if (!land(p)) centre(p); say(); }) : swap(p.city, say);
     setTimeout(say, 260); say();
   }
   el.querySelectorAll('[role=tab]').forEach((b, i) => b.onclick = () => {
@@ -125,13 +141,15 @@ function open(id, opt = {}) {
   document.title = `${p.name} · ${D.title}`;
   if (opt.stay) return mark();
   if (p.city && cur === p.city) return mark();       // already looking at this city's own map
+  if (land(a)) return swap(a.city, mark);            // a continent, or something on it with no known spot
   if (a) swap(a.map, () => { mark(); centre(a); });
 }
 function centre(p) {
-  const z = Math.max(map.getZoom(), Math.min(D.maps[p.map].zoom - 1.25, map.getMinZoom() + (D.maps[p.map].parent ? .5 : 1.75))), [r, b] = pad();
+  const z = Math.max(map.getZoom(), Math.min(D.maps[p.map].zoom - 1.25, map.getMinZoom() + (D.maps[p.map].kind === 'city' ? .5 : 1.75))), [r, b] = pad();
   const pt = map.project(at(p.map, p.pin), z).add([r / 2, (b - (narrow() ? 125 : 0)) / 2]);
   map.flyTo(map.unproject(pt, z), z, {duration: .7, animate: !calm});
 }
+function leave() { history.pushState({m: cur}, '', location.pathname + location.search); close(); }      // stay on this map
 function close() { sel = null; $('#panel').hidden = true; document.body.classList.remove('open'); document.title = D.title; mark(); if (EDIT) editBox(); }
 
 // ---- search ----
@@ -168,7 +186,7 @@ hits.onmousedown = e => { const l = e.target.closest('li[data-i]'); if (l) { e.p
 q.onblur = () => setTimeout(() => hits.hidden = true, 120);
 addEventListener('keydown', e => {
   if (e.key === '/' && !/input|select|textarea/i.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); }
-  if (e.key === 'Escape' && document.activeElement !== q && sel) { history.pushState('', '', location.pathname + location.search); close(); }
+  if (e.key === 'Escape' && document.activeElement !== q && sel) { leave(); }
 });
 
 map.on('zoomend', () => { if (cur) far(); });
@@ -195,7 +213,7 @@ function editBox() {
 if (EDIT) map.on('click', e => { const s = $('#edit select'); if (!s.value) return; const p = P[s.value]; setPin(p, e.latlng); addPin(p); });
 
 // ---- start ----
-function route() { const id = decodeURIComponent(location.hash.slice(1)); if (id && P[id]) open(id); else { if (!cur) show(D.start); close(); } }
+function route() { const id = decodeURIComponent(location.hash.slice(1)), m = id.startsWith('map/') ? id.slice(4) : history.state?.m; if (P[id]) return open(id); close(); swap(D.maps[m] ? m : D.start); }
 addEventListener('hashchange', route); addEventListener('popstate', route);
 document.addEventListener('click', e => { const a = e.target.closest('a.place,.crumb a'); if (a && a.getAttribute('href') === location.hash) { e.preventDefault(); open(sel); } });
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => map.invalidateSize(), 150); });
