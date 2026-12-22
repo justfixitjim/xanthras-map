@@ -4,6 +4,7 @@ const P = Object.fromEntries(D.places.map(p => [p.id, p]));
 const kids = {}; D.places.forEach(p => { if (p.parent) (kids[p.parent] ||= []).push(p); });
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const EDIT = new URLSearchParams(location.search).has('edit');
+$('#hint').textContent = `${matchMedia('(pointer:coarse)').matches ? 'Tap' : 'Click'} a continent to explore its cities and landmarks`;
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const narrow = () => innerWidth <= 760;
 
@@ -58,7 +59,7 @@ function show(m) {
   $('#map').classList.toggle('world', M.kind === 'world');
   M.text.forEach(t => extra.push(L.marker(at(m, t.at), {interactive: false, keyboard: false, icon: L.divIcon({className: 'word ' + (t.k || ''), iconSize: [0, 0], html: `<span>${esc(t.t)}</span>`})}).addTo(map)));
   D.places.filter(p => p.pin && p.map === m).forEach(M.kind === 'world' ? addLand : addPin);
-  $('#mapname').textContent = M.name; $('#mapname').disabled = !P[M.parent]; $('#mapname').onclick = () => { const id = M.parent; location.hash === '#' + id ? open(id, {stay: 1}) : (location.hash = id); }; $('#mapnote').textContent = M.note; $('#replay').hidden = M.kind !== 'world';
+  $('#mapname').textContent = M.name; $('#mapname').disabled = !P[M.parent]; $('#mapname').onclick = () => { const id = M.parent; location.hash === '#' + id ? open(id, {stay: 1}) : (location.hash = id); }; $('#mapnote').textContent = M.note;  $('#hint').hidden = M.kind !== 'world' || EDIT;
   const up = M.parent && P[M.parent];
   $('#back').hidden = !up;
   if (up) { $('#back').textContent = '‹ ' + D.maps[up.map].name; $('#back').onclick = () => M.kind === 'region' ? go('map/' + up.map) : swap(up.map, () => open(up.id)); }
@@ -218,26 +219,9 @@ function route() { const id = decodeURIComponent(location.hash.slice(1)), m = id
 addEventListener('hashchange', route); addEventListener('popstate', route);
 document.addEventListener('click', e => { const a = e.target.closest('a.place,.crumb a'); if (a && a.getAttribute('href') === location.hash) { e.preventDefault(); open(sel); } });
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => map.invalidateSize(), 150); });
-// ---- title sequence ----
-function intro() {
-  const host = $('#intro'), root = document.documentElement; let show;
-  root.classList.add('intro'); host.classList.remove('gone', 'playing'); $('#skip').focus({preventScroll: true});
-  const done = why => {
-    if (why === 'end' || why === 'skip') try { sessionStorage.xmIntro = 1; } catch {}
-    host.classList.add('gone'); host.onclick = null; removeEventListener('keydown', key, true); $('#skip').blur();
-    setTimeout(() => { root.classList.remove('intro'); host.classList.remove('gone', 'playing'); const c = document.createElement('canvas'); c.setAttribute('aria-hidden', 'true'); host.querySelector('canvas').replaceWith(c); }, 600);
-  };
-  const stop = () => show ? show.skip() : done('skip'), key = e => { if (e.key === 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return; e.preventDefault(); e.stopPropagation(); stop(); };
-  host.onclick = stop; addEventListener('keydown', key, true);
-  // where the world map sits on screen, so the sequence can land exactly on it
-  const target = () => { if (D.maps[cur]?.kind !== 'world') return null; const M = D.maps[cur], a = map.latLngToContainerPoint(map.unproject([0, 0], M.zoom)), b = map.latLngToContainerPoint(map.unproject([M.w, M.h], M.zoom)); return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: b.x - a.x}; };
-  const play = () => { if (host.onclick) show = window.XIntro.start(host, {target, done}); };
-  if (window.XIntro) return play();
-  const s = document.createElement('script'); s.src = 'intro/intro.js'; s.onload = play; s.onerror = () => done('failed'); document.head.append(s);
-}
-$('#replay').onclick = intro;
+
 
 map.setView([0, 0], 0); $('#back').hidden = true; route(); if (EDIT) editBox();
 window._map = map;
-if (document.documentElement.classList.contains('intro')) intro();
+
 })();

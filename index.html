@@ -8,23 +8,23 @@
 <title>Xanthras</title>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="style.css">
-<script>/* the title sequence: once per visit, on the front page only. ?intro always plays it */
-try{var q=new URLSearchParams(location.search);if(q.has('intro')||!location.hash&&!q.has('edit')&&!sessionStorage.xmIntro&&!matchMedia('(prefers-reduced-motion:reduce)').matches)document.documentElement.classList.add('intro')}catch(e){}</script>
+
 </head>
 <body>
 <div id="map" aria-label="Map"></div>
 <div id="fade"></div>
 <header id="bar">
-  <div class="where"><button id="back" hidden></button><h1><button id="mapname" title="About this map"></button></h1><p id="mapnote"></p><button id="replay" hidden>▶ Play intro</button></div>
+  <div class="where"><button id="back" hidden></button><h1><button id="mapname" title="About this map"></button></h1><p id="mapnote"></p></div>
   <div class="find">
     <input id="q" type="search" placeholder="Search places" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="hits" aria-label="Search places">
     <ul id="hits" role="listbox" hidden></ul>
   </div>
   <div id="filters" role="group" aria-label="Show on map"></div>
+  <p id="hint" hidden></p>
 </header>
 <aside id="panel" hidden aria-live="polite"></aside>
 <div id="edit" hidden></div>
-<div id="intro" role="dialog" aria-label="Xanthras title sequence"><canvas aria-hidden="true"></canvas><i></i><button id="skip">Skip</button></div>
+
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="data.js"></script>
 <script src="app.js"></script>
