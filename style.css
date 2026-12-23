@@ -102,6 +102,12 @@ button,input{font:inherit;color:inherit}
 #edit{position:fixed;z-index:1100;left:16px;bottom:96px;width:310px;background:var(--paper);border:2px solid var(--red);border-radius:6px;padding:12px 14px;font-size:16px}
 #edit select,#edit button{width:100%;margin-top:8px;min-height:36px}
 
+/* Today / Before the fall */
+#versions{display:inline-flex;margin-top:7px;border:1px solid var(--gold);border-radius:20px;overflow:hidden;background:#17150fd9;text-shadow:none}
+#versions[hidden]{display:none}
+#versions button{border:0;background:none;color:var(--paper);padding:3px 14px 5px;font-size:16px;cursor:pointer;min-height:32px}
+#versions button[aria-pressed=true]{background:var(--gold);color:#211808;font-weight:600}
+#versions button:hover[aria-pressed=false]{background:#3a3222}
 
 /* how to use the world map */
 #hint{margin:0;padding:8px 16px 10px;text-align:center;text-wrap:balance;line-height:1.25;border:1px solid var(--gold);border-radius:8px;background:#17150fe6;color:#ffe9bd;box-shadow:0 2px 14px #0008;pointer-events:none!important;animation:arrive .7s ease-out .5s backwards}

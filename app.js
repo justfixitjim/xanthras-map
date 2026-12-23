@@ -25,6 +25,9 @@ const on = new Set(Object.keys(G));
 const map = L.map('map', {crs: L.CRS.Simple, zoomControl: false, attributionControl: false, zoomSnap: .25, zoomDelta: .5, wheelPxPerZoomLevel: 90, maxBoundsViscosity: .8, fadeAnimation: !calm, zoomAnimation: !calm});
 L.control.zoom({position: 'bottomleft'}).addTo(map);
 let cur = null, layer = null, pins = {}, extra = [], sel = null, moved = {};
+const pinOn = (p, m) => p.map === m ? p.pin : p.also?.map === m ? p.also.pin : null;       // where a place sits on a given map
+const spot = p => pinOn(p, cur) ? cur : p.map;                                          // prefer the map we're already on
+const inside = p => D.maps[cur]?.kind === 'city' && D.maps[cur].parent === p.id;          // looking at this city's own map, any version
 const at = (m, pin) => map.unproject([pin[0] / 100 * D.maps[m].w, pin[1] / 100 * D.maps[m].h], D.maps[m].zoom);
 
 function pad() {                                   // part of the screen the panel covers
@@ -33,14 +36,14 @@ function pad() {                                   // part of the screen the pan
 }
 function fit(m, animate) {
   // region maps have a wide empty sea around them, so frame the pins; city maps show whole
-  const M = D.maps[m], on = D.places.filter(p => p.pin && p.map === m), [r, btm] = pad(), top = narrow() ? 125 : 0, city = M.kind === 'city';
+  const M = D.maps[m], on = D.places.filter(p => pinOn(p, m)), [r, btm] = pad(), top = narrow() ? 125 : 0, city = M.kind === 'city';
   if (!city && !M.frame) {                         // drawn with sea to spare: fill the screen a little past the edges
     const s = map.getSize(), fx = (s.x - r) / M.w, fy = (s.y - btm - top) / M.h, more = M.kind === 'world' ? (narrow() ? 1 : 1.07) : narrow() ? 2 : 1.02;
     const z = M.zoom + Math.log2(Math.min(Math.max(fx, fy), Math.min(fx, fy) * more));
     const snap = map.options.zoomSnap; map.options.zoomSnap = 0;      // exact size here; the zoom buttons still step evenly
     map.setView(map.unproject(map.project(at(m, [50, 50]), z).add([r / 2, (btm - top) / 2]), z), z, {animate}); map.options.zoomSnap = snap; return;
   }
-  const b = !city && on.length > 2 ? L.latLngBounds(on.map(p => at(m, p.pin))).pad(.07) : L.latLngBounds(map.unproject([0, M.h], M.zoom), map.unproject([M.w, 0], M.zoom));
+  const b = !city && on.length > 2 ? L.latLngBounds(on.map(p => at(m, pinOn(p, m)))).pad(.07) : L.latLngBounds(map.unproject([0, M.h], M.zoom), map.unproject([M.w, 0], M.zoom));
   map.fitBounds(b, {paddingTopLeft: [city && !narrow() ? 330 : 0, top], paddingBottomRight: [r, btm], animate});
 }
 function far() { const M = D.maps[cur], w = M.w * 2 ** (map.getZoom() - M.zoom), el = $('#map'); el.classList.toggle('far', w < (M.frame ? 2600 : 760)); el.style.setProperty('--mw', w + 'px'); }
@@ -58,8 +61,8 @@ function show(m) {
   map.setMaxBounds(b.pad(1));          // roomy, so a place can be centred beside the panel
   $('#map').classList.toggle('world', M.kind === 'world');
   M.text.forEach(t => extra.push(L.marker(at(m, t.at), {interactive: false, keyboard: false, icon: L.divIcon({className: 'word ' + (t.k || ''), iconSize: [0, 0], html: `<span>${esc(t.t)}</span>`})}).addTo(map)));
-  D.places.filter(p => p.pin && p.map === m).forEach(M.kind === 'world' ? addLand : addPin);
-  $('#mapname').textContent = M.name; $('#mapname').disabled = !P[M.parent]; $('#mapname').onclick = () => { const id = M.parent; location.hash === '#' + id ? open(id, {stay: 1}) : (location.hash = id); }; $('#mapnote').textContent = M.note;  $('#hint').hidden = M.kind !== 'world' || EDIT;
+  D.places.filter(p => pinOn(p, m)).forEach(M.kind === 'world' ? addLand : addPin);
+  $('#mapname').textContent = M.name; $('#mapname').disabled = !P[M.parent]; $('#mapname').onclick = () => { const id = M.parent; location.hash === '#' + id ? open(id, {stay: 1}) : (location.hash = id); }; $('#mapnote').textContent = M.note; $('#versions').hidden = !M.versions.length; $('#versions').innerHTML = M.versions.map(([v, t]) => `<button data-m="${v}" aria-pressed="${v === m}">${esc(t)}</button>`).join('');  $('#hint').hidden = M.kind !== 'world' || EDIT;
   const up = M.parent && P[M.parent];
   $('#back').hidden = !up;
   if (up) { $('#back').textContent = '‹ ' + D.maps[up.map].name; $('#back').onclick = () => M.kind === 'region' ? go('map/' + up.map) : swap(up.map, () => open(up.id)); }
@@ -80,12 +83,13 @@ function swap(m, then) {
   $('#fade').classList.add('on');
   setTimeout(() => { show(m); then && then(); $('#fade').classList.remove('on'); }, 230);
 }
+$('#versions').onclick = e => { const m = e.target.closest('button')?.dataset.m; if (m && m !== cur) swap(m, () => { mark(); if (sel && pinOn(P[sel], cur)) centre(P[sel]); }); };
 function addPin(p) {
-  const k = kindOf(p), M = D.maps[p.map], big = !!p.city || /city\b/i.test(p.type), quiet = /nation|mountain|swamp|lake|pond|forest|wilderness/i.test(p.type), up = M.kind === 'city' || quiet && !M.names, s = big ? 34 : quiet ? 24 : 28;
+  const k = kindOf(p), M = D.maps[cur], big = !!p.city || /city\b/i.test(p.type), quiet = /nation|mountain|swamp|lake|pond|forest|wilderness/i.test(p.type), up = M.kind === 'city' || quiet && !M.names, s = big ? 34 : quiet ? 24 : 28;
   // where the map prints a name on the very spot, lift the pin above the lettering
   const icon = L.divIcon({className: `pin ${big ? 'big' : ''} ${quiet ? 'quiet' : ''} ${up ? 'up' : ''}`, iconSize: [s, s], iconAnchor: [s / 2, up ? s + 7 : s / 2],
     html: `<button aria-label="${esc(p.name)}, ${esc(p.type)}">${svg(k)}</button>${M.names ? `<span class="nm">${esc(p.name)}</span>` : ''}`});
-  const mk = L.marker(at(p.map, p.pin), {icon, keyboard: false, draggable: EDIT, riseOnHover: true});
+  const mk = L.marker(at(cur, pinOn(p, cur)), {icon, keyboard: false, draggable: EDIT, riseOnHover: true});
   if (!M.names) mk.bindTooltip(esc(p.name), {direction: 'top', offset: [0, up ? -s - 6 : -s / 2 - 2], className: 'tip', opacity: 1});
   mk.on('click', () => location.hash === '#' + p.id ? open(p.id) : (location.hash = p.id));
   if (EDIT) mk.on('dragend', () => setPin(p, mk.getLatLng()));
@@ -93,7 +97,7 @@ function addPin(p) {
 }
 function mark() { Object.entries(pins).forEach(([id, m]) => m.getElement()?.classList.toggle('sel', id === sel)); }
 function filters() {
-  const used = Object.keys(G).filter(k => D.places.some(p => p.pin && p.map === cur && kindOf(p) === k));
+  const used = Object.keys(G).filter(k => D.places.some(p => pinOn(p, cur) && kindOf(p) === k));
   $('#filters').innerHTML = used.length < 2 || D.maps[cur].kind === 'world' ? '' : used.map(k => `<button data-k="${k}" aria-pressed="${on.has(k)}">${svg(k)}${esc(G[k][0])}</button>`).join('');
 }
 $('#filters').onclick = e => {
@@ -132,8 +136,8 @@ function open(id, opt = {}) {
   const h = el.querySelector('.hero'); if (h) h.onclick = () => h.classList.toggle('full');
   const c = el.querySelector('#city');
   if (c) {
-    const say = () => c.textContent = cur === p.city ? `Show on ${(D.maps[p.map]?.name || 'map').replace('The W', 'the w')}` : land(p) ? 'Open map' : 'Open city map';
-    c.onclick = () => cur === p.city && p.map ? swap(p.map, () => { mark(); if (!land(p)) centre(p); say(); }) : swap(p.city, say);
+    const say = () => c.textContent = cur === p.city || inside(p) ? `Show on ${(D.maps[p.map]?.name || 'map').replace('The W', 'the w')}` : land(p) ? 'Open map' : 'Open city map';
+    c.onclick = () => (cur === p.city || inside(p)) && p.map ? swap(p.map, () => { mark(); if (!land(p)) centre(p); say(); }) : swap(p.city, say);
     setTimeout(say, 260); say();
   }
   el.querySelectorAll('[role=tab]').forEach((b, i) => b.onclick = () => {
@@ -142,13 +146,13 @@ function open(id, opt = {}) {
   if (EDIT) editBox();
   document.title = `${p.name} · ${D.title}`;
   if (opt.stay) return mark();
-  if (p.city && cur === p.city) return mark();       // already looking at this city's own map
+  if (p.city && (cur === p.city || inside(p))) return mark();       // already looking at this city's own map
   if (land(a)) return swap(a.city, mark);            // a continent, or something on it with no known spot
-  if (a) swap(a.map, () => { mark(); centre(a); });
+  if (a) swap(spot(a), () => { mark(); centre(a); });
 }
 function centre(p) {
-  const z = Math.max(map.getZoom(), Math.min(D.maps[p.map].zoom - 1.25, map.getMinZoom() + (D.maps[p.map].kind === 'city' ? .5 : 1.75))), [r, b] = pad();
-  const pt = map.project(at(p.map, p.pin), z).add([r / 2, (b - (narrow() ? 125 : 0)) / 2]);
+  const z = Math.max(map.getZoom(), Math.min(D.maps[cur].zoom - 1.25, map.getMinZoom() + (D.maps[cur].kind === 'city' ? .5 : 1.75))), [r, b] = pad();
+  const pt = map.project(at(cur, pinOn(p, cur) || p.pin), z).add([r / 2, (b - (narrow() ? 125 : 0)) / 2]);
   map.flyTo(map.unproject(pt, z), z, {duration: .7, animate: !calm});
 }
 function leave() { history.pushState({m: cur}, '', location.pathname + location.search); close(); }      // stay on this map
@@ -196,8 +200,9 @@ map.on('zoomend', () => { if (cur) far(); });
 // ---- edit mode: add ?edit to the address ----
 function setPin(p, ll) {
   const M = D.maps[cur], pt = map.project(ll, M.zoom);
-  p.map = cur; p.pin = [pt.x / M.w * 100, pt.y / M.h * 100].map(v => Math.round(Math.min(100, Math.max(0, v)) * 100) / 100);
-  moved[p.id] = p; editBox();
+  const pin = [pt.x / M.w * 100, pt.y / M.h * 100].map(v => Math.round(Math.min(100, Math.max(0, v)) * 100) / 100);
+  if (p.also?.map === cur) p.also.pin = pin; else { p.map = cur; p.pin = pin; }
+  moved[p.id + '|' + cur] = {p, m: cur, pin}; editBox();
 }
 function editBox() {
   const el = $('#edit'), free = D.places.filter(p => !p.pin).sort((a, b) => a.name.localeCompare(b.name)), n = Object.keys(moved).length;
@@ -208,7 +213,7 @@ function editBox() {
   el.querySelector('button').onclick = () => {
     const c = s => /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     const file = id => decodeURIComponent(P[id].url.split('/').pop().replace(/\+/g, ' '));
-    const rows = Object.values(moved).map(p => [c(D.maps[p.map].name), c(file(p.id)), ...p.pin].join(','));
+    const rows = Object.values(moved).map(x => [c(D.maps[x.m].key), c(file(x.p.id)), ...x.pin].join(','));
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['map,place,x_percent,y_percent\n' + rows.join('\n') + '\n'], {type: 'text/csv'})); a.download = 'pins.csv'; a.click();
   };
 }
